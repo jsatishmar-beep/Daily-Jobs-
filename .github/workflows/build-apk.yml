@@ -19,6 +19,17 @@ jobs:
       - run: npm install
       - run: npx cap add android
       - run: npx cap sync android
+      - name: Apply app icon from icon-512.png
+        run: |
+          test -f icon-512.png || (echo "icon-512.png NOT FOUND in repo main folder" && exit 1)
+          mkdir -p assets
+          convert icon-512.png -background white -alpha remove -resize 1024x1024 assets/icon-only.png
+          convert icon-512.png -background white -alpha remove -resize 1024x1024 assets/icon-foreground.png
+          convert icon-512.png -background white -alpha remove -crop 1x1+2+2 +repage -scale 1024x1024! assets/icon-background.png
+          npm install --no-save @capacitor/assets@3
+          npx capacitor-assets generate --android
+          rm -f android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
+          ls -la android/app/src/main/res/mipmap-xxxhdpi
       - name: Lock text size to 100 percent
         run: |
           F=$(find android/app/src/main/java -name MainActivity.java)
