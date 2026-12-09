@@ -17,9 +17,323 @@ jobs:
           mkdir www
           rsync -a --exclude='.git' --exclude='.github' --exclude='www' --exclude='node_modules' --exclude='sw.js' --exclude='package.json' --exclude='package-lock.json' --exclude='capacitor.config.json' ./ www/
           sed -i 's/window\.print()/(window.AndroidPrint?window.AndroidPrint.print():window.print())/g' www/index.html
-      - run: npm install
+      - name: Add PIN lock screen with face unlock
+        run: |
+          cat > www/lock.js <<'LOCKJS'
+          (function () {
+            'use strict';
+            var KEY = 'skj_pin_v1', FAILKEY = 'skj_pin_fail_v1', BIOKEY = 'skj_pin_bio_v1';
+            var IDLE_MS = 60000, PIN_LEN = 6;
+            var root = document.documentElement;
+            var overlay = null, mode = 'unlock', entry = '', tmp = '', wantBio = true;
+            var hiddenAt = 0, timer = null, bioAvail = false, bioBusy = false, busy = false;
+
+            var css = 'html.skj-locked body{visibility:hidden!important}' +
+              '#skj-lock{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;display:none;align-items:center;justify-content:center;' +
+              'background:linear-gradient(160deg,#0b1f3a,#0e4d64);font-family:-apple-system,Roboto,Arial,sans-serif;color:#fff;' +
+              'padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0);box-sizing:border-box;overflow:auto;-webkit-user-select:none;user-select:none}' +
+              'html.skj-locked #skj-lock{display:flex}' +
+              '#skj-lock .b{width:100%;max-width:340px;text-align:center}' +
+              '#skj-lock .ic{font-size:44px;line-height:1}' +
+              '#skj-lock h2{margin:8px 0 2px;font-size:21px}' +
+              '#skj-lock p{margin:0 0 14px;font-size:14px;opacity:.8;min-height:18px}' +
+              '#skj-lock .dots{display:flex;justify-content:center;gap:14px;margin:6px 0 4px}' +
+              '#skj-lock .dots i{width:15px;height:15px;border-radius:50%;border:2px solid #f7b83d;box-sizing:border-box}' +
+              '#skj-lock .dots i.on{background:#f7b83d}' +
+              '#skj-lock .m{min-height:20px;margin:6px 0;font-size:14px;color:#ffd28a}' +
+              '#skj-lock .pad{display:grid;grid-template-columns:repeat(3,1fr);justify-items:center;gap:12px;margin:8px auto 0;max-width:290px}' +
+              '#skj-lock .pad button{width:72px;height:72px;font-size:26px;font-weight:600;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;touch-action:manipulation}' +
+              '#skj-lock .pad button:active{background:rgba(255,255,255,.3)}' +
+              '#skj-lock .pad button:disabled{opacity:.35}' +
+              '#skj-lock .pad .ph{visibility:hidden}' +
+              '#skj-lock .pad .fc{font-size:24px}' +
+              '#skj-lock .sh{display:block;text-align:center;font-size:13px;margin:6px 0 4px;opacity:.9}' +
+              '#skj-lock input[type=text]{width:100%;box-sizing:border-box;margin:8px 0;padding:14px;font-size:16px;border-radius:12px;' +
+              'border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#fff;outline:none;-webkit-user-select:text;user-select:text}' +
+              '#skj-lock #skj-go{width:100%;padding:14px;font-size:16px;font-weight:700;border:0;border-radius:12px;background:#f7b83d;color:#0b1f3a;margin-top:6px}' +
+              '#skj-lock .lk{display:block;margin-top:14px;font-size:13px;color:#cfe8ff;text-decoration:underline;cursor:pointer}';
+            var st = document.createElement('style');
+            st.textContent = css;
+            (document.head || root).appendChild(st);
+            root.classList.add('skj-locked');
+
+            function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+            function put(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+            function del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+            function rec() { try { return JSON.parse(get(KEY) || 'null'); } catch (e) { return null; } }
+            function $(id) { return document.getElementById(id); }
+
+            function hex(buf) {
+              var a = new Uint8Array(buf), s = '';
+              for (var i = 0; i < a.length; i++) s += ('0' + a[i].toString(16)).slice(-2);
+              return s;
+            }
+            function randomSalt() {
+              var a = new Uint8Array(16);
+              if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a);
+              else for (var i = 0; i < 16; i++) a[i] = Math.floor(Math.random() * 256);
+              return hex(a);
+            }
+            function weakHash(str) {
+              var h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+              for (var r = 0; r < 2000; r++) {
+                for (var i = 0; i < str.length; i++) {
+                  var c = str.charCodeAt(i);
+                  h1 = Math.imul(h1 ^ c, 2654435761);
+                  h2 = Math.imul(h2 ^ c, 1597334677);
+                }
+                h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+                h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+              }
+              return (h2 >>> 0).toString(16) + (h1 >>> 0).toString(16);
+            }
+            function canStrong() { return !!(window.crypto && crypto.subtle && window.TextEncoder); }
+            function hashPin(pin, salt, method) {
+              if (method === 'p' && canStrong()) {
+                var enc = new TextEncoder();
+                return crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits'])
+                  .then(function (k) {
+                    return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(salt), iterations: 100000, hash: 'SHA-256' }, k, 256);
+                  }).then(hex);
+              }
+              return Promise.resolve(weakHash(salt + '|' + pin));
+            }
+            function fails() { try { return JSON.parse(get(FAILKEY) || '{"n":0,"until":0}'); } catch (e) { return { n: 0, until: 0 }; } }
+
+            /* ---- face / fingerprint (Android BiometricPrompt through the Capacitor plugin) ---- */
+            function bioPlugin() {
+              try { return (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.BiometricAuthNative) || null; } catch (e) { return null; }
+            }
+            function checkBio() {
+              var p = bioPlugin();
+              if (!p || !p.checkBiometry) return Promise.resolve(false);
+              return p.checkBiometry().then(function (r) { return !!(r && r.isAvailable); }, function () { return false; });
+            }
+            function bioEnabled() { return bioAvail && get(BIOKEY) === '1'; }
+            function tryBio() {
+              var p = bioPlugin();
+              if (!p || !p.internalAuthenticate || bioBusy || document.hidden || mode !== 'unlock' || !bioEnabled()) return;
+              if (fails().until > Date.now()) return;
+              bioBusy = true;
+              p.internalAuthenticate({
+                reason: 'Unlock', androidTitle: 'Unlock', androidSubtitle: 'Use face or fingerprint',
+                cancelTitle: 'Use PIN', allowDeviceCredential: false, androidConfirmationRequired: false
+              }).then(function () {
+                bioBusy = false; del(FAILKEY); unlockUI();
+              }, function () {
+                bioBusy = false; if (mode === 'unlock') msg('Enter your PIN');
+              });
+            }
+
+            /* ---- UI ---- */
+            function build() {
+              overlay = document.createElement('div');
+              overlay.id = 'skj-lock';
+              var keys = '';
+              for (var n = 1; n <= 9; n++) keys += '<button type="button" data-k="' + n + '">' + n + '</button>';
+              keys += '<button type="button" class="ph" id="skj-fc" data-k="face">\uD83D\uDE42</button>' +
+                      '<button type="button" data-k="0">0</button><button type="button" data-k="del">\u232B</button>';
+              overlay.innerHTML = '<div class="b"><div class="ic">\uD83D\uDD12</div><h2 id="skj-t"></h2><p id="skj-p"></p>' +
+                '<div class="dots" id="skj-d"><i></i><i></i><i></i><i></i><i></i><i></i></div>' +
+                '<input id="skj-e" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+                '<div class="m" id="skj-m"></div>' +
+                '<label class="sh" id="skj-bw"><input type="checkbox" id="skj-bc"> Use face / fingerprint unlock</label>' +
+                '<div class="pad" id="skj-k">' + keys + '</div>' +
+                '<button id="skj-go" type="button"></button>' +
+                '<a class="lk" id="skj-l1"></a><a class="lk" id="skj-l2"></a></div>';
+              root.appendChild(overlay);
+              $('skj-k').addEventListener('click', function (e) {
+                var b = e.target; while (b && b !== this && !b.getAttribute('data-k')) b = b.parentNode;
+                var k = b && b.getAttribute && b.getAttribute('data-k');
+                if (!k || b.disabled) return;
+                if (k === 'del') { entry = entry.slice(0, -1); drawDots(); msg(''); }
+                else if (k === 'face') tryBio();
+                else addDigit(k);
+              });
+              $('skj-go').onclick = goErase;
+              $('skj-l1').onclick = function () { setMode(mode === 'unlock' ? 'change1' : 'unlock'); };
+              $('skj-l2').onclick = function () { setMode(mode === 'forgot' ? 'unlock' : 'forgot'); };
+              document.addEventListener('keydown', function (ev) {
+                if (!root.classList.contains('skj-locked') || mode === 'forgot') return;
+                if (/^[0-9]$/.test(ev.key)) addDigit(ev.key);
+                else if (ev.key === 'Backspace') { entry = entry.slice(0, -1); drawDots(); }
+              });
+            }
+
+            function drawDots() {
+              var d = $('skj-d').children;
+              for (var i = 0; i < d.length; i++) d[i].className = i < entry.length ? 'on' : '';
+            }
+            function msg(t) { var m = $('skj-m'); if (m) m.textContent = t; }
+            function setPadDisabled(v) {
+              var bs = $('skj-k').getElementsByTagName('button');
+              for (var i = 0; i < bs.length; i++) bs[i].disabled = v;
+            }
+
+            function setMode(m) {
+              mode = m; entry = ''; busy = false;
+              var name = (document.title || 'App').replace(/^[^\w]+/, '');
+              $('skj-m').textContent = '';
+              $('skj-e').style.display = 'none'; $('skj-e').value = '';
+              $('skj-go').style.display = 'none';
+              $('skj-bw').style.display = 'none';
+              $('skj-k').style.display = ''; $('skj-d').style.display = '';
+              $('skj-l1').style.display = $('skj-l2').style.display = 'none';
+              var fc = $('skj-fc'); fc.className = 'ph fc';
+              if (m === 'setup1') {
+                $('skj-t').textContent = 'Create a PIN'; $('skj-p').textContent = name + ' \u2022 choose ' + PIN_LEN + ' digits';
+              } else if (m === 'setup2') {
+                $('skj-t').textContent = 'Repeat your PIN'; $('skj-p').textContent = 'Enter the same ' + PIN_LEN + ' digits again';
+              } else if (m === 'unlock') {
+                $('skj-t').textContent = name + ' is locked'; $('skj-p').textContent = 'Enter your PIN';
+                $('skj-l1').textContent = 'Change PIN'; $('skj-l2').textContent = 'Forgot PIN?';
+                $('skj-l1').style.display = $('skj-l2').style.display = '';
+                if (bioEnabled()) fc.className = 'fc';
+              } else if (m === 'change1') {
+                $('skj-t').textContent = 'Change PIN'; $('skj-p').textContent = 'Enter your current PIN';
+                $('skj-l1').textContent = 'Back'; $('skj-l1').style.display = '';
+              } else if (m === 'change2') {
+                $('skj-t').textContent = 'New PIN'; $('skj-p').textContent = 'Choose ' + PIN_LEN + ' new digits';
+              } else if (m === 'change3') {
+                $('skj-t').textContent = 'Repeat new PIN'; $('skj-p').textContent = 'Enter the new PIN again';
+              } else if (m === 'forgot') {
+                $('skj-t').textContent = 'Forgot PIN';
+                $('skj-p').textContent = 'The only way back in is to ERASE all data saved in this app on this phone. Type ERASE to confirm.';
+                $('skj-k').style.display = 'none'; $('skj-d').style.display = 'none';
+                $('skj-e').style.display = ''; $('skj-e').placeholder = 'Type ERASE';
+                $('skj-go').style.display = ''; $('skj-go').textContent = 'Erase everything and reset';
+                $('skj-l2').textContent = 'Back'; $('skj-l2').style.display = '';
+              }
+              if ((m === 'setup1' || m === 'change2') && bioAvail) {
+                $('skj-bw').style.display = '';
+                $('skj-bc').checked = get(BIOKEY) === null ? true : get(BIOKEY) === '1';
+              }
+              drawDots();
+              refreshWait();
+            }
+
+            function refreshWait() {
+              clearInterval(timer);
+              if (mode === 'forgot') return;
+              var gated = (mode === 'unlock' || mode === 'change1');
+              if (!gated) { setPadDisabled(false); return; }
+              function tick() {
+                var left = Math.ceil((fails().until - Date.now()) / 1000);
+                if (left > 0) { setPadDisabled(true); msg('Too many wrong attempts. Try again in ' + left + ' s'); }
+                else { if ($('skj-k').getElementsByTagName('button')[0].disabled) msg(''); setPadDisabled(false); clearInterval(timer); }
+              }
+              tick();
+              timer = setInterval(tick, 1000);
+            }
+
+            function unlockUI() {
+              clearInterval(timer);
+              root.classList.remove('skj-locked');
+              hiddenAt = 0; entry = '';
+            }
+            function lockUI() {
+              if (!overlay) build();
+              root.classList.add('skj-locked');
+              setMode(rec() ? 'unlock' : 'setup1');
+              checkBio().then(function (ok) {
+                bioAvail = ok;
+                if (mode === 'setup1') setMode('setup1');
+                else if (mode === 'unlock') { setMode('unlock'); setTimeout(tryBio, 250); }
+              });
+            }
+
+            function wrong() {
+              var f = fails(); f.n = (f.n || 0) + 1;
+              if (f.n >= 5) f.until = Date.now() + Math.min(600, 30 * (f.n - 4)) * 1000;
+              put(FAILKEY, JSON.stringify(f));
+              entry = ''; drawDots(); msg('Wrong PIN');
+              refreshWait();
+            }
+            function verify(pin) {
+              var r = rec();
+              if (!r) return Promise.resolve(false);
+              return hashPin(pin, r.s, r.m).then(function (h) { return h === r.h; });
+            }
+            function saveNew(pin, bio) {
+              var salt = randomSalt(), m = canStrong() ? 'p' : 'f';
+              return hashPin(pin, salt, m).then(function (h) {
+                put(KEY, JSON.stringify({ s: salt, h: h, m: m }));
+                put(BIOKEY, bio ? '1' : '0');
+                del(FAILKEY);
+              });
+            }
+            function eraseAll() {
+              try { localStorage.clear(); } catch (e) {}
+              try { sessionStorage.clear(); } catch (e) {}
+              try {
+                if (indexedDB && indexedDB.databases) indexedDB.databases().then(function (l) {
+                  l.forEach(function (d) { if (d && d.name) indexedDB.deleteDatabase(d.name); });
+                });
+              } catch (e) {}
+              try { if (window.caches) caches.keys().then(function (k) { k.forEach(function (n) { caches.delete(n); }); }); } catch (e) {}
+              msg('Erasing\u2026');
+              setTimeout(function () { location.reload(); }, 800);
+            }
+            function goErase() {
+              if ($('skj-e').value.trim() !== 'ERASE') return msg('Type ERASE exactly to confirm');
+              eraseAll();
+            }
+
+            function addDigit(k) {
+              if (busy || entry.length >= PIN_LEN) return;
+              var gatedLocked = (mode === 'unlock' || mode === 'change1') && fails().until > Date.now();
+              if (gatedLocked) return;
+              entry += k; drawDots(); msg('');
+              if (entry.length === PIN_LEN) { busy = true; setTimeout(function () { submit(entry); }, 120); }
+            }
+
+            function submit(pin) {
+              if (mode === 'setup1') {
+                wantBio = bioAvail && $('skj-bc').checked; tmp = pin; setMode('setup2');
+              } else if (mode === 'setup2') {
+                if (pin !== tmp) { setMode('setup1'); msg('PINs did not match. Try again'); return; }
+                saveNew(pin, wantBio).then(unlockUI);
+              } else if (mode === 'unlock') {
+                verify(pin).then(function (ok) { busy = false; if (ok) { del(FAILKEY); unlockUI(); } else wrong(); });
+              } else if (mode === 'change1') {
+                verify(pin).then(function (ok) { busy = false; if (ok) setMode('change2'); else wrong(); });
+              } else if (mode === 'change2') {
+                wantBio = bioAvail && $('skj-bc').checked; tmp = pin; setMode('change3');
+              } else if (mode === 'change3') {
+                if (pin !== tmp) { setMode('change2'); msg('PINs did not match. Try again'); return; }
+                saveNew(pin, wantBio).then(unlockUI);
+              }
+            }
+
+            document.addEventListener('visibilitychange', function () {
+              if (document.hidden) { hiddenAt = Date.now(); return; }
+              if (hiddenAt && Date.now() - hiddenAt > IDLE_MS && rec()) lockUI();
+              else if (root.classList.contains('skj-locked') && mode === 'unlock') setTimeout(tryBio, 300);
+            });
+
+            function start() { lockUI(); }
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+            else start();
+          })();
+          LOCKJS
+          python3 - <<'PY'
+          import re
+          p = 'www/index.html'
+          t = open(p, encoding='utf-8').read()
+          tag = '<script src="lock.js"></script>'
+          if re.search(r'</head>', t, re.I):
+              t = re.sub(r'</head>', tag + '</head>', t, count=1, flags=re.I)
+          else:
+              t = tag + t
+          open(p, 'w', encoding='utf-8').write(t)
+          PY
+      - run: npm install && npm install @aparajita/capacitor-biometric-auth@9.0.0
       - run: npx cap add android
       - run: npx cap sync android
+      - name: Add biometric permission
+        run: |
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.USE_BIOMETRIC" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          grep -n "USE_BIOMETRIC" android/app/src/main/AndroidManifest.xml
       - name: Apply app icon from icon-512.png
         run: |
           test -f icon-512.png || (echo "icon-512.png NOT FOUND in repo main folder" && exit 1)
