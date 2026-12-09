@@ -101,24 +101,47 @@ jobs:
             function fails() { try { return JSON.parse(get(FAILKEY) || '{"n":0,"until":0}'); } catch (e) { return { n: 0, until: 0 }; } }
 
             /* ---- face / fingerprint (Android BiometricPrompt through the Capacitor plugin) ---- */
-            function bioPlugin() {
-              try { return (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.BiometricAuthNative) || null; } catch (e) { return null; }
+            var bioInfo = '';
+            function bioCall(method, opts) {
+              try {
+                var C = window.Capacitor;
+                if (C && typeof C.nativePromise === 'function') return C.nativePromise('BiometricAuthNative', method, opts || {});
+                if (C && C.Plugins && C.Plugins.BiometricAuthNative) return C.Plugins.BiometricAuthNative[method](opts || {});
+              } catch (e) {}
+              return null;
+            }
+            function isNativeApp() { try { return !!(window.Capacitor && typeof window.Capacitor.nativePromise === 'function'); } catch (e) { return false; } }
+            function reasonText(r) {
+              var code = (r && (r.code || r.reason)) || '';
+              if (code === 'biometryNotEnrolled') return 'no face or fingerprint is set up in the phone settings';
+              if (code === 'biometryNotAvailable') return 'this phone does not share face/fingerprint with apps';
+              if (code === 'noDeviceCredential') return 'set a screen lock in the phone settings first';
+              return code ? String(code) : 'unknown reason';
             }
             function checkBio() {
-              var p = bioPlugin();
-              if (!p || !p.checkBiometry) return Promise.resolve(false);
-              return p.checkBiometry().then(function (r) { return !!(r && r.isAvailable); }, function () { return false; });
+              if (!isNativeApp()) { bioInfo = ''; return Promise.resolve(false); }
+              var pr = bioCall('checkBiometry');
+              if (!pr) { bioInfo = 'Face/fingerprint unlock: not available in this build'; return Promise.resolve(false); }
+              return pr.then(function (r) {
+                if (r && r.isAvailable) { bioInfo = ''; return true; }
+                bioInfo = 'Face/fingerprint unlock not available: ' + reasonText(r);
+                return false;
+              }, function (e) {
+                bioInfo = 'Face/fingerprint unlock error: ' + ((e && (e.message || e.code)) || 'unknown');
+                return false;
+              });
             }
             function bioEnabled() { return bioAvail && get(BIOKEY) === '1'; }
             function tryBio() {
-              var p = bioPlugin();
-              if (!p || !p.internalAuthenticate || bioBusy || document.hidden || mode !== 'unlock' || !bioEnabled()) return;
+              if (bioBusy || document.hidden || mode !== 'unlock' || !bioEnabled()) return;
               if (fails().until > Date.now()) return;
-              bioBusy = true;
-              p.internalAuthenticate({
+              var pr = bioCall('internalAuthenticate', {
                 reason: 'Unlock', androidTitle: 'Unlock', androidSubtitle: 'Use face or fingerprint',
                 cancelTitle: 'Use PIN', allowDeviceCredential: false, androidConfirmationRequired: false
-              }).then(function () {
+              });
+              if (!pr) return;
+              bioBusy = true;
+              pr.then(function () {
                 bioBusy = false; del(FAILKEY); unlockUI();
               }, function () {
                 bioBusy = false; if (mode === 'unlock') msg('Enter your PIN');
@@ -137,6 +160,7 @@ jobs:
                 '<div class="dots" id="skj-d"><i></i><i></i><i></i><i></i><i></i><i></i></div>' +
                 '<input id="skj-e" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">' +
                 '<div class="m" id="skj-m"></div>' +
+                '<div id="skj-i" style="font-size:12px;opacity:.7;margin:0 0 6px"></div>' +
                 '<label class="sh" id="skj-bw"><input type="checkbox" id="skj-bc"> Use face / fingerprint unlock</label>' +
                 '<div class="pad" id="skj-k">' + keys + '</div>' +
                 '<button id="skj-go" type="button"></button>' +
@@ -208,6 +232,7 @@ jobs:
                 $('skj-bw').style.display = '';
                 $('skj-bc').checked = get(BIOKEY) === null ? true : get(BIOKEY) === '1';
               }
+              $('skj-i').textContent = (m === 'unlock' || m === 'setup1' || m === 'change2') ? bioInfo : '';
               drawDots();
               refreshWait();
             }
