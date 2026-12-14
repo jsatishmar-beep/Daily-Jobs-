@@ -22,6 +22,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .ht{display:flex;justify-content:space-between;align-items:center}
 .ht{gap:8px}.ht h1{flex:1;min-width:0;font-size:16px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ht span{font-size:13px;font-weight:700;background:rgba(255,255,255,.22);padding:4px 10px;border-radius:99px}
 .date{display:flex;align-items:center;justify-content:space-between;margin:10px 0 8px}
+.pl{text-align:center;margin:-2px 0 6px}.pl:empty{display:none}.pl span{display:inline-block;max-width:100%;font-size:13px;font-weight:700;background:rgba(255,255,255,.22);padding:4px 12px;border-radius:99px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .date{position:relative}.date b{flex:1;font-size:15px;text-align:center;cursor:pointer;padding:10px 4px}
 .nav{width:46px;height:40px;font-size:22px;border-radius:10px;background:rgba(255,255,255,.22);color:#fff}
 .pg{height:8px;border-radius:99px;background:rgba(255,255,255,.28);overflow:hidden}
@@ -132,6 +133,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 <div class="hdr">
   <div class="ht"><button class="nav" id="menu" aria-label="Open calendar menu">☰</button><h1>SKJ Daily Work Diary</h1><button class="nav srch" id="sbtn" aria-label="Search all jobs">🔍</button><span id="sum"></span></div>
   <div class="date"><button class="nav" id="prev" aria-label="Previous">‹</button><b id="dl"></b><input type="date" id="dp" tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;left:50%;top:50%"><button class="nav" id="next" aria-label="Next">›</button></div>
+  <div class="pl" id="pl"></div>
   <div class="pg"><i id="pgb"></i></div>
 </div>
 
@@ -145,9 +147,10 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
     </div>
   </div>
   <div id="list"></div>
-  <div class="btns"><button id="bk">Backup data</button><button id="rst">Restore data</button></div>
+  <div class="btns"><button id="bk">Backup data</button><button id="rst">Restore data</button><button id="ipl" style="min-width:100%">📍 Import places (ship / home) from Money Diary</button></div>
   <input type="file" id="rf" hidden>
-  <div class="empty" style="font-size:12px;padding:12px 0">Version 14</div>
+  <input type="file" id="pf" accept=".json,application/json" hidden>
+  <div class="empty" style="font-size:12px;padding:12px 0">Version 15</div>
 </div>
 
 <div id="v2" hidden>
@@ -195,6 +198,11 @@ function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2
 function save(){try{localStorage.setItem(K,JSON.stringify(S));}catch(e){}}
 try{var r=localStorage.getItem(K);if(r){var q=JSON.parse(r);if(q&&q.jobs)S=q;}}catch(e){}
 if(!S.notes)S.notes=[];
+if(!S.pl)S.pl=[];
+function placeOf(d){if(!S.pl||!S.pl.length)return null;var e=null;
+ for(var i=0;i<S.pl.length;i++){var c=S.pl[i];if(c.on&&d>=c.on&&(!c.off||d<=c.off)){var ed=d===c.on?'Sign on':(c.off&&d===c.off?'Sign off':'');if(!ed)return {ship:1,v:c.v||'On board',e:''};if(!e)e={ship:1,v:c.v||'On board',e:ed};}}
+ return e||{ship:0,v:'Home',e:''};}
+function ptag(d){var p=placeOf(d);return p?(p.ship?'\ud83d\udea2 ':'\ud83c\udfe0 ')+p.v+(p.e?' ('+p.e+')':''):'';}
 function today(){return iso(new Date());}
 var cur=today(),tab=1,pend=null,newB=null,nid=null,$=function(i){return document.getElementById(i);};
 function fmt(s){return pd(s).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});}
@@ -262,15 +270,15 @@ function build(mode,pw){
  function item(j){t+='  ✓ '+j.title+(j.doneTime?' ['+j.doneTime+']':'')+ptxt(j)+'\n'+(j.note?'      Note: '+j.note.replace(/\n/g,'\n      ')+'\n':'');row(j,'✓ '+esc(j.title),j.doneTime||'',j.note);}
  function pends(l,d){if(!l.length){none();return;}l.forEach(function(j){var n=days(j.created,d);
   t+='- '+j.title+(n>0?' (since '+fmt(j.created)+', '+n+'d)':'')+ptxt(j)+'\n';row(j,'• '+esc(j.title),n>0?'since '+fmt(j.created)+' · '+n+'d':'');});}
- if(!w){var dn=doneOn(cur),pe=pendingAsOf(cur),L=label().replace(' (Today)','');
+ if(!w){var dn=doneOn(cur),pe=pendingAsOf(cur),L=label().replace(' (Today)','');if(ptag(cur))L+=' \u00b7 '+ptag(cur);
   t='DAILY WORK REPORT\n'+L+'\n';h='<h2>Daily Work Report</h2><div class="rd">'+esc(L)+'</div>';b.push({k:'title',tx:'Daily Work Report',sub:L});
   head('hd','DONE ('+dn.length+')');dn.length?dn.forEach(item):none();
   var nn=notesOn(cur);if(nn.length){head('hn','NOTES ('+nn.length+')');nn.forEach(nrow);}
   head('hp','PENDING ('+pe.length+')');pends(pe,cur);
  }else{var wd=weekDays(),asOf=wd[6]<T?wd[6]:T,tot=0,R=fmt(wd[0])+' – '+fmt(wd[6]);
   t='WEEKLY WORK REPORT\n'+R+'\n';h='<h2>Weekly Work Report</h2><div class="rd">'+esc(R)+'</div>';b.push({k:'title',tx:'Weekly Work Report',sub:R});
-  wd.forEach(function(d){if(d>T){head('dh up',fmt(d)+' — upcoming');notesOn(d).filter(function(n){return !n.done;}).forEach(nrow);return;}
-   var x=doneOn(d);tot+=x.length;head('dh',fmt(d)+' — '+x.length+' done');x.length?x.forEach(item):none();notesOn(d).filter(function(n){return !n.done;}).forEach(nrow);});
+  wd.forEach(function(d){if(d>T){head('dh up',fmt(d)+(ptag(d)?' \u00b7 '+ptag(d):'')+' — upcoming');notesOn(d).filter(function(n){return !n.done;}).forEach(nrow);return;}
+   var x=doneOn(d);tot+=x.length;head('dh',fmt(d)+(ptag(d)?' \u00b7 '+ptag(d):'')+' — '+x.length+' done');x.length?x.forEach(item):none();notesOn(d).filter(function(n){return !n.done;}).forEach(nrow);});
   head('hd','TOTAL DONE: '+tot);
   var p2=pendingAsOf(asOf);head('hp','PENDING – CARRIED FORWARD ('+p2.length+')');pends(p2,asOf);}
  return [t,h,b];
@@ -280,7 +288,7 @@ function chip(j,k){return '<button class="ph '+k+'" data-p="'+j.id+'" data-k="'+
 function render(){
  var w=weekDays();$('dl').textContent=tab===3?'Week: '+fmt(w[0])+' – '+fmt(w[6]):label();
  var js=visible(cur),dn=js.filter(function(j){return j.doneDate===cur;}),pe=js.filter(function(j){return !j.doneDate;}),lt=js.filter(function(j){return j.doneDate&&j.doneDate>cur;}),tot=dn.length+pe.length;
- $('sum').textContent=dn.length+' / '+tot+' done';$('pgb').style.width=(tot?Math.round(dn.length*100/tot):0)+'%';
+ $('sum').textContent=dn.length+' / '+tot+' done';var pt=tab===3?'':ptag(cur);$('pl').innerHTML=pt?'<span>'+esc(pt)+'</span>':'';$('pgb').style.width=(tot?Math.round(dn.length*100/tot):0)+'%';
  var L=$('list');
  if(!js.length)L.innerHTML='<div class="card empty">No jobs for this day.<br>Add one above ☝️</div>';
  else L.innerHTML=pe.concat(dn,lt).map(function(j){var dd=j.doneDate===cur,lat=!!j.doneDate&&j.doneDate>cur,cf=!dd&&!lat&&j.created<cur,ps='';
@@ -433,8 +441,16 @@ $('rf').onchange=function(){var rf=this,f=rf.files[0];if(!f)return;var fr=new Fi
  fr.onload=function(){try{var o=JSON.parse(fr.result),inc=JSON.parse(o.k[K]||'{"jobs":[]}'),have={};
   S.jobs.forEach(function(j){have[j.id]=1;});inc.jobs.forEach(function(j){if(!have[j.id])S.jobs.push(j);});
   S.notes.forEach(function(n){have[n.id]=1;});(inc.notes||[]).forEach(function(n){if(!have[n.id])S.notes.push(n);});
+  if(inc.pl&&inc.pl.length&&!S.pl.length)S.pl=inc.pl;
   Object.keys(o.k).forEach(function(k){if(k.indexOf('djdPhoto.')===0){try{localStorage.setItem(k,o.k[k]);}catch(e){}}});
   save();render();alert('Backup restored.');}catch(e){alert('That is not a valid backup file.');}};
+ fr.readAsText(f);};
+$('ipl').onclick=function(){var f=$('pf');f.value='';f.click();};
+$('pf').onchange=function(){var f=this.files[0];if(!f)return;var fr=new FileReader(),rx=/^\d{4}-\d{2}-\d{2}$/;
+ fr.onload=function(){var o,l;try{o=JSON.parse(fr.result);if(!o||!Array.isArray(o.sea))throw 0;}catch(e){alert('Please choose the Money Diary backup file (SKJ_Money_Backup_....json).');return;}
+  l=o.sea.filter(function(c){return c&&rx.test(c.on||'');}).map(function(c){return {on:c.on,off:rx.test(c.off||'')?c.off:'',v:String(c.v||'').slice(0,60)};}).sort(function(a,b){return a.on<b.on?-1:a.on>b.on?1:0;});
+  if(!l.length){alert('No sea contracts found in that file. Nothing was changed.');return;}
+  S.pl=l;save();render();alert('Imported '+l.length+' sea contracts. Days between sign on and sign off show the vessel; all other days show Home.');};
  fr.readAsText(f);};
 /* ---- global search: every job in the database, any date ---- */
 var sf='all',SMAX=150;
@@ -455,7 +471,7 @@ function doSearch(){
  if(!n){$('sres').innerHTML='<div class="empty">'+(S.jobs.length?'No jobs match.':'No jobs yet.')+'</div>';return;}
  $('sres').innerHTML=l.slice(0,SMAX).map(function(j){var d=!!j.doneDate,age=days(j.created,T),
   m=d?'✓ Done '+sfmt(j.doneDate)+(j.doneTime?' · '+j.doneTime:'')+(j.created!==j.doneDate?' · added '+sfmt(j.created):''):'Pending · added '+sfmt(j.created)+(age>0?' · '+age+'d':'');
-  return '<button class="sri '+(d?'done':'p')+'" data-g="'+j.id+'"><div class="srt">'+hi(j.title,re)+'</div><div class="srm">'+m+(j.before?' · 📷B':'')+(j.photo?' · 📷A':'')+'</div>'+(j.note?'<div class="srn">'+hi(j.note,re)+'</div>':'')+'</button>';}).join('');
+  return '<button class="sri '+(d?'done':'p')+'" data-g="'+j.id+'"><div class="srt">'+hi(j.title,re)+'</div><div class="srm">'+m+(j.before?' · 📷B':'')+(j.photo?' · 📷A':'')+'</div>'+(ptag(d?j.doneDate:j.created)?'<div class="srm">'+esc(ptag(d?j.doneDate:j.created))+'</div>':'')+(j.note?'<div class="srn">'+hi(j.note,re)+'</div>':'')+'</button>';}).join('');
 }
 function setChips(){[].forEach.call(document.querySelectorAll('.srf button'),function(b){b.className=b.dataset.f===sf?'on':'';});}
 function openSearch(){drawer(false);$('sr').hidden=false;sf='all';setChips();$('sq').value='';doSearch();setTimeout(function(){$('sq').focus();},60);}
