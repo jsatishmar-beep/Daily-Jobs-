@@ -91,6 +91,27 @@ jobs:
 
               private class FileBridge {
                   @JavascriptInterface
+                  public boolean savePhoto(String folder, String name, String b64) {
+                      if (android.os.Build.VERSION.SDK_INT < 29) return false;
+                      android.net.Uri uri = null;
+                      try {
+                          byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                          android.content.ContentValues cv = new android.content.ContentValues();
+                          cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                          cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+                          cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/DailyJobs/" + folder);
+                          uri = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                          if (uri == null) return false;
+                          java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                          os.write(data);
+                          os.close();
+                          return true;
+                      } catch (Exception e) {
+                          if (uri != null) getContentResolver().delete(uri, null, null);
+                          return false;
+                      }
+                  }
+                  @JavascriptInterface
                   public boolean save(final String name, String mime, String b64) {
                       try {
                           byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
