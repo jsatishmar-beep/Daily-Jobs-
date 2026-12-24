@@ -177,10 +177,16 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
     <div class="arow"><input type="text" id="nd" readonly aria-label="Note date, tap to choose" style="cursor:pointer;font-weight:700"><button class="pri" id="nadd">Add note</button></div>
   </div>
   <div id="nlist"></div>
+  <div class="card add">
+    <b>📁 Reference photos</b>
+    <div class="arow"><input type="text" id="fdn" placeholder="New folder name" maxlength="50"><button class="pri" id="fdadd">Add folder</button></div>
+  </div>
+  <div class="card add"><input type="search" id="fds" placeholder="🔍 Search photos or folders by name" aria-label="Search photos or folders by name" style="width:100%;box-sizing:border-box"></div>
+  <div id="fdl"></div>
 </div>
 
 <div class="md" id="md" hidden><div class="mb" id="mb"></div></div>
-<input type="file" id="fi" accept="image/*" hidden>
+<input type="file" id="fi" accept="image/*" multiple hidden>
 <input type="file" id="fic" accept="image/*" capture="environment" hidden>
 <nav class="bnav">
   <button id="t1" class="c1 on"><span>📝</span>Jobs</button>
@@ -199,12 +205,13 @@ function save(){try{localStorage.setItem(K,JSON.stringify(S));}catch(e){}}
 try{var r=localStorage.getItem(K);if(r){var q=JSON.parse(r);if(q&&q.jobs)S=q;}}catch(e){}
 if(!S.notes)S.notes=[];
 if(!S.pl)S.pl=[];
+if(!S.fd)S.fd=[];
 function placeOf(d){if(!S.pl||!S.pl.length)return null;var e=null;
  for(var i=0;i<S.pl.length;i++){var c=S.pl[i];if(c.on&&d>=c.on&&(!c.off||d<=c.off)){var ed=d===c.on?'Sign on':(c.off&&d===c.off?'Sign off':'');if(!ed)return {ship:1,v:c.v||'On board',e:''};if(!e)e={ship:1,v:c.v||'On board',e:ed};}}
  return e||{ship:0,v:'Home',e:''};}
 function ptag(d){var p=placeOf(d);return p?(p.ship?'\ud83d\udea2 ':'\ud83c\udfe0 ')+p.v+(p.e?' ('+p.e+')':''):'';}
 function today(){return iso(new Date());}
-var cur=today(),tab=1,pend=null,newB=null,nid=null,$=function(i){return document.getElementById(i);};
+var cur=today(),tab=1,pend=null,newB=[],nid=null,$=function(i){return document.getElementById(i);};
 function fmt(s){return pd(s).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});}
 function label(){return pd(cur).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short',year:'numeric'})+(cur===today()?' (Today)':'');}
 function weekDays(){var d=pd(cur),off=(d.getDay()+6)%7,a=[];for(var i=0;i<7;i++)a.push(iso(new Date(d.getFullYear(),d.getMonth(),d.getDate()-off+i)));return a;}
@@ -214,9 +221,48 @@ function days(a,b){return Math.round((pd(b)-pd(a))/864e5);}
 function find(id){return S.jobs.filter(function(j){return j.id===id;})[0];}
 /* photos: k='b' before, 'a' after (a = legacy key); full 900px + thumb 260px */
 function pkey(id,k,z){return 'djdPhoto.'+id+'.'+(k==='b'?'b':'')+z;}
-function getP(id,k,z){try{return localStorage.getItem(pkey(id,k,z))||'';}catch(e){return '';}}
-function setP(id,k,f,t){try{localStorage.setItem(pkey(id,k,'f'),f);localStorage.setItem(pkey(id,k,'t'),t);return true;}catch(e){return false;}}
-function delP(id,k){try{localStorage.removeItem(pkey(id,k,'f'));localStorage.removeItem(pkey(id,k,'t'));}catch(e){}}
+/* many photos per job: kept in IndexedDB, cached in memory; copies go to Pictures/DailyJobs/date/job */
+var PC={},DB=null;
+function lst(j,k){return Object.keys(PC).filter(function(x){return x.indexOf(j.id+'.'+k+'.')===0;}).sort();}
+function idb(fn){if(!DB)return;try{fn(DB.transaction('p','readwrite').objectStore('p'));}catch(e){}}
+function putP(key,v){return new Promise(function(ok,no){PC[key]=v;if(!DB){delete PC[key];no();return;}
+ var t=DB.transaction('p','readwrite');t.objectStore('p').put(v,key);t.oncomplete=function(){ok();};t.onerror=t.onabort=function(){delete PC[key];no();};});}
+function delKey(key){delete PC[key];idb(function(o){o.delete(key);});}
+function delP(id,k){Object.keys(PC).forEach(function(x){if(x.indexOf(id+'.'+k+'.')===0)delKey(x);});}
+function clean(t){return String(t).replace(/[^\p{L}\p{M}\p{N} _()-]+/gu,' ').replace(/\s+/g,' ').trim().slice(0,50)||'Job';}
+function toFolder(j,k,pid,data){if(!(window.AndroidFile&&window.AndroidFile.savePhoto))return true;
+ try{return window.AndroidFile.savePhoto(j.created+'/'+clean(j.title),nm(k)+'_'+pid+'.jpg',data.split(',')[1]);}catch(e){return false;}}
+function findF(id){return S.fd.filter(function(f){return f.id===id;})[0];}
+function refFolder(f,v){try{if(window.AndroidFile&&window.AndroidFile.savePhoto)return window.AndroidFile.savePhoto('Reference/'+clean(f.name)+'/'+v.d,'Photo_'+v.n+'.jpg',v.x.split(',')[1]);}catch(e){return false;}return true;}
+function addRef(f,ph){var pid=uid(),d=today(),key=f.id+'.r.'+pid;
+ return putP(key,{f:ph.x,t:ph.t,d:d}).then(function(){if(!refFolder(f,{d:d,n:pid,x:ph.x}))alert('Photo kept in the app, but it could not be copied to the phone folder.');});}
+function renderF(){var ws=$('fds').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ function hit(t){t=t.toLowerCase();return ws.every(function(w){return t.indexOf(w)>=0;});}
+ var h=S.fd.filter(function(f){return hit(f.name);}).map(function(f){return '<button class="card" data-f="'+f.id+'" style="display:block;width:100%;text-align:left"><b>📁 '+esc(f.name)+'</b> ('+lst(f,'r').length+')</button>';}).join('');
+ if(ws.length)S.fd.forEach(function(f){lst(f,'r').forEach(function(key){var v=PC[key];if(v.n&&hit(v.n))h+='<button class="card" data-f="'+f.id+'" data-ph="'+key+'" style="display:block;width:100%;text-align:left"><img class="th" src="'+v.t+'" alt=""> <b>'+esc(v.n)+'</b><br><small>📁 '+esc(f.name)+' · '+esc(sfmt(v.d))+'</small></button>';});});
+ $('fdl').innerHTML=h||'<div class="card empty">'+(ws.length?'Nothing found.':'No photo folders yet.')+'</div>';}
+function showOne(id,key){var f=findF(id),v=PC[key];if(!f||!v)return;
+ openM('<h3>'+esc(v.n)+'</h3><p>📁 '+esc(f.name)+' · '+esc(sfmt(v.d))+'</p><div style="max-height:55vh;overflow-y:auto"><img src="'+v.f+'" alt="'+esc(v.n)+'"></div><div class="mbt"><button class="gh" data-a="ropen" data-i="'+id+'">Open folder</button><button class="pri" data-a="close">Close</button></div>');}
+function showF(id){var f=findF(id);if(!f)return;
+ var keys=lst(f,'r').sort(function(a,b){return PC[b].d.localeCompare(PC[a].d)||a.localeCompare(b);});
+ V={keys:keys,title:'📁 '+f.name,ref:true,back:function(){showF(id);},removed:function(){render();}};
+ openM('<h3>📁 '+esc(f.name)+' ('+keys.length+')</h3>'+toggle()+'<div style="max-height:50vh;overflow-y:auto">'+thumbs(keys)+'</div><div class="mbt"><button class="pri" data-a="rcam" data-i="'+id+'">📷 Take photo</button><button class="gh" data-a="rgal" data-i="'+id+'">🖼 Gallery</button><button class="gh" data-a="fdel" data-i="'+id+'">Delete folder</button><button class="gh" data-a="close">Close</button></div>');}
+function addFolder(){var v=$('fdn').value.trim();if(!v)return;
+ var f=S.fd.filter(function(x){return clean(x.name).toLowerCase()===clean(v).toLowerCase();})[0];
+ if(!f){f={id:uid(),name:v};S.fd.push(f);save();}$('fdn').value='';render();showF(f.id);}
+function addPhoto(j,k,ph){var pid=uid();
+ return putP(j.id+'.'+k+'.'+pid,{f:ph.f,t:ph.t}).then(function(){setFlag(j,k,true);save();
+  if(!toFolder(j,k,pid,ph.x))alert('Photo kept in the app, but it could not be copied to the phone folder.');});}
+/* move photos saved by the old one-per-side version */
+function migrate(){var old=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(/^djdPhoto\..*\.b?f$/.test(k))old.push(k);}
+ return Promise.all(old.map(function(key){var m=key.match(/^djdPhoto\.(.*)\.(b?)f$/),id=m[1],k=m[2]?'b':'a',tk=key.slice(0,-1)+'t',
+  f=localStorage.getItem(key),t=localStorage.getItem(tk)||f;
+  return putP(id+'.'+k+'.0',{f:f,t:t}).then(function(){var j=find(id);if(j)toFolder(j,k,'0',f);localStorage.removeItem(key);localStorage.removeItem(tk);},function(){});}));}
+function initPhotos(){return new Promise(function(ok){try{var r=indexedDB.open('djdPhotos',1);
+ r.onupgradeneeded=function(){r.result.createObjectStore('p');};
+ r.onsuccess=function(){DB=r.result;var c=DB.transaction('p').objectStore('p').openCursor();
+  c.onsuccess=function(){var x=c.result;if(x){PC[x.key]=x.value;x.continue();}else migrate().then(ok,ok);};c.onerror=function(){ok();};};
+ r.onerror=function(){ok();};}catch(e){ok();}});}
 function has(j,k){return k==='b'?!!j.before:!!j.photo;}
 function setFlag(j,k,v){if(k==='b')j.before=v;else j.photo=v;}
 function nm(k){return k==='b'?'Before':'After';}
@@ -228,16 +274,54 @@ function pick(id,k){pend={id:id,k:k};openM('<h3>Add '+nm(k).toLowerCase()+' phot
 function saveNote(){var t=$('nt');if(nid&&t){var j=find(nid);if(j){j.note=t.value.trim();save();}}}
 function askAfter(id,edit){var j=find(id);if(!j)return;
  openM('<h3>'+(edit?'Job comment':'Job closed ✓')+'</h3><p>'+(edit?esc(j.title):'Add a comment and the AFTER photo (optional)')+'</p><textarea id="nt" placeholder="What was done? Any remarks…">'+esc(j.note||'')+'</textarea><div class="mbt">'+(j.photo?'':'<button class="pri" data-a="pick" data-k="a" data-i="'+id+'">📷 After photo</button>')+'<button class="'+(j.photo?'pri':'gh')+'" data-a="save">Save</button></div>');nid=id;}
+var VW='grid',V=null;try{VW=localStorage.getItem('djdView')||'grid';}catch(e){}
+function thumbs(keys){if(!keys.length)return '<p>No photos yet.</p>';
+ var g=VW==='grid';
+ return '<div style="display:'+(g?'grid;grid-template-columns:repeat(3,1fr);gap:6px':'flex;flex-direction:column;gap:6px')+'">'+keys.map(function(key,i){var v=PC[key];
+  return '<button class="gh" data-a="zoom" data-n="'+i+'" style="'+(g?'padding:0;overflow:hidden;aspect-ratio:1;min-width:0':'display:flex;align-items:center;gap:10px;text-align:left;padding:6px')+'"><img src="'+v.t+'" alt="Photo '+(i+1)+'" style="'+(g?'width:100%;height:100%':'width:56px;height:56px;flex:none;margin:0')+';object-fit:cover">'+(g?'':'<span>'+esc(v.n||'Photo '+(i+1))+(v.d?'<br><small>'+esc(sfmt(v.d))+'</small>':'')+'</span>')+'</button>';}).join('')+'</div>';}
+function toggle(){return '<div class="mbt" style="margin:0 0 8px"><button class="'+(VW==='grid'?'pri':'gh')+'" data-a="vw" data-v="grid">▦ Grid</button><button class="'+(VW==='list'?'pri':'gh')+'" data-a="vw" data-v="list">☰ List</button></div>';}
+function zoom(i){var n=V.keys.length;if(!n){V.back();return;}V.i=(i+n)%n;var key=V.keys[V.i],v=PC[key];
+ openM('<h3>'+esc(V.title)+'</h3><p>'+(V.i+1)+' / '+n+(v.d?' · '+esc(sfmt(v.d)):'')+'</p><div id="sw" style="touch-action:pan-y"><img src="'+v.f+'" alt="Photo '+(V.i+1)+'" style="width:100%;max-height:50vh;object-fit:contain"></div>'+(V.ref?'<input type="text" data-nm="'+key+'" value="'+esc(v.n||'')+'" placeholder="Name this photo" maxlength="60" style="width:100%;box-sizing:border-box;margin:6px 0">':'')+'<div class="mbt" style="justify-content:center"><button class="gh" data-a="step" data-v="-1" aria-label="Previous photo">‹ Prev</button><button class="gh" data-a="step" data-v="1" aria-label="Next photo">Next ›</button></div><div class="mbt"><button class="gh" data-a="vdel">Remove</button><button class="pri" data-a="back">Back</button></div>');
+ var sx=0,box=$('sw');box.onclick=fullScreen;box.addEventListener('touchstart',function(e){sx=e.changedTouches[0].clientX;},{passive:true});
+ box.addEventListener('touchend',function(e){var dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>40)zoom(V.i+(dx<0?1:-1));},{passive:true});}
+/* full screen: pinch, double tap or buttons to zoom; drag to move; swipe for next */
+function fullScreen(){var o=document.createElement('div');o.id='fs';
+ o.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;background:#000;overflow:hidden;touch-action:none';
+ var bs='min-width:48px;height:48px;border:0;border-radius:24px;background:rgba(255,255,255,.2);color:#fff;font-size:22px';
+ o.innerHTML='<img alt="Photo, full screen" draggable="false" style="width:100%;height:100%;max-width:none;max-height:none;margin:0;border-radius:0;object-fit:contain"><button data-z="x" aria-label="Close full screen" style="position:absolute;right:12px;top:calc(12px + env(safe-area-inset-top,0px));'+bs+'">✕</button>';
+ document.body.appendChild(o);
+ var im=o.querySelector('img'),sc=1,x=0,y=0,P={},last=0,start=null,multi=false;
+ function draw(){var mx=o.clientWidth*(sc-1)/2,my=o.clientHeight*(sc-1)/2;x=Math.max(-mx,Math.min(mx,x));y=Math.max(-my,Math.min(my,y));im.style.transform='translate('+x+'px,'+y+'px) scale('+sc+')';}
+ function setS(n,cx,cy){n=Math.max(1,Math.min(8,n));var px=(cx===undefined?o.clientWidth/2:cx)-o.clientWidth/2,py=(cy===undefined?o.clientHeight/2:cy)-o.clientHeight/2;x=px-(px-x)*n/sc;y=py-(py-y)*n/sc;sc=n;draw();}
+ function show(){im.src=PC[V.keys[V.i]].f;sc=1;x=y=0;draw();}
+ function two(){var a=Object.keys(P).map(function(k){return P[k];});return {d:Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1,x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2};}
+ o.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;o.setPointerCapture(e.pointerId);P[e.pointerId]={x:e.clientX,y:e.clientY};
+  if(Object.keys(P).length===1){start={x:e.clientX,y:e.clientY};multi=false;}else multi=true;});
+ o.addEventListener('pointermove',function(e){var p=P[e.pointerId];if(!p)return;var n=Object.keys(P).length,b=n===2?two():null,dx=e.clientX-p.x,dy=e.clientY-p.y;
+  p.x=e.clientX;p.y=e.clientY;
+  if(n===2){var a=two();x+=a.x-b.x;y+=a.y-b.y;setS(sc*a.d/b.d,a.x,a.y);}else if(sc>1){x+=dx;y+=dy;draw();}});
+ function up(e){if(!P[e.pointerId])return;delete P[e.pointerId];if(Object.keys(P).length||multi||e.type!=='pointerup')return;
+  var dx=e.clientX-start.x,dy=e.clientY-start.y;
+  if(sc===1&&Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)){V.i=(V.i+(dx<0?1:-1)+V.keys.length)%V.keys.length;show();last=0;}
+  else if(Math.hypot(dx,dy)<10){var t=Date.now();if(t-last<300){sc>1?setS(1):setS(3,e.clientX,e.clientY);last=0;}else last=t;}}
+ o.addEventListener('pointerup',up);o.addEventListener('pointercancel',up);
+ o.onclick=function(e){if(e.target.closest('button')){o.remove();zoom(V.i);}};
+ show();}
 function showPhoto(id,k){var j=find(id);if(!j)return;
- var tabs=['b','a'].filter(function(x){return has(j,x);}).map(function(x){return '<button class="'+(x===k?'pri':'gh')+'" data-a="view" data-k="'+x+'" data-i="'+id+'">'+nm(x)+'</button>';}).join('');
- openM('<h3>'+esc(j.title)+'</h3><div class="mbt" style="margin:0 0 8px">'+tabs+'</div><img src="'+getP(id,k,'f')+'" alt="'+nm(k)+' photo"><div class="mbt"><button class="gh" data-a="pick" data-k="'+k+'" data-i="'+id+'">Replace</button><button class="gh" data-a="del" data-k="'+k+'" data-i="'+id+'">Remove</button><button class="pri" data-a="close">Close</button></div>');}
-fi.onchange=function(){var f=this.files[0],p=pend;if(!f||!p)return;
- var u=URL.createObjectURL(f),im=new Image();
- im.onload=function(){var F=rs(im,900),T=rs(im,360);URL.revokeObjectURL(u);
-  if(p.id==='new'){newB={f:F,t:T};updPrev();closeM();return;}
-  var j=find(p.id);if(j){if(setP(p.id,p.k,F,T)){setFlag(j,p.k,true);save();}else alert('Phone storage is full. Remove some old photos.');}
-  closeM();render();};
- im.onerror=function(){alert('Could not read that photo.');};im.src=u;};
+ V={keys:lst(j,k),title:j.title,ref:false,back:function(){showPhoto(id,k);},removed:function(){setFlag(j,k,lst(j,k).length>0);save();}};
+ var tabs=['b','a'].map(function(x){return '<button class="'+(x===k?'pri':'gh')+'" data-a="view" data-k="'+x+'" data-i="'+id+'">'+nm(x)+' ('+lst(j,x).length+')</button>';}).join('');
+ openM('<h3>'+esc(j.title)+'</h3><div class="mbt" style="margin:0 0 8px">'+tabs+'</div>'+toggle()+'<div style="max-height:50vh;overflow-y:auto">'+thumbs(V.keys)+'</div><div class="mbt"><button class="gh" data-a="pick" data-k="'+k+'" data-i="'+id+'">＋ Add more</button><button class="pri" data-a="close">Close</button></div>');}
+function readPhoto(f){return new Promise(function(ok,no){var u=URL.createObjectURL(f),im=new Image();
+ im.onload=function(){var r={f:rs(im,900),t:rs(im,360),x:rs(im,2000)};URL.revokeObjectURL(u);ok(r);};
+ im.onerror=function(){URL.revokeObjectURL(u);no();};im.src=u;});}
+fi.onchange=function(){var files=[].slice.call(this.files),p=pend;if(!files.length||!p)return;
+ var bad=0,q=Promise.resolve();
+ files.forEach(function(f){q=q.then(function(){return readPhoto(f).then(function(ph){
+   if(p.id==='new'){newB.push(ph);return;}
+   if(p.k==='r'){var fo=findF(p.id);if(fo)return addRef(fo,ph);return;}
+   var j=find(p.id);if(j)return addPhoto(j,p.k,ph);}).catch(function(){bad++;});});});
+ q.then(function(){if(bad)alert(bad+' photo(s) could not be added.');render();
+  if(p.id==='new'){updPrev();closeM();}else if(p.k==='r')showF(p.id);else showPhoto(p.id,p.k);});};
 fic.onchange=fi.onchange;
 md.onclick=function(e){if(e.target===md){saveNote();closeM();render();return;}var b=e.target.closest('button');if(!b)return;var a=b.dataset.a,id=b.dataset.i,k=b.dataset.k;
  if(b.dataset.cn){ncm=new Date(ncm.getFullYear(),ncm.getMonth()+(+b.dataset.cn),1);noteCal();return;}
@@ -250,9 +334,18 @@ md.onclick=function(e){if(e.target===md){saveNote();closeM();render();return;}va
  else if(a==='cam'){fic.value='';fic.click();}
  else if(a==='gal'){fi.value='';fi.click();}
  else if(a==='view')showPhoto(id,k);
+ else if(a==='ropen')showF(id);
+ else if(a==='vw'){VW=b.dataset.v;try{localStorage.setItem('djdView',VW);}catch(e){}V.back();}
+ else if(a==='zoom')zoom(+b.dataset.n);
+ else if(a==='step')zoom(V.i+(+b.dataset.v));
+ else if(a==='back'){render();V.back();}
+ else if(a==='vdel'){if(confirm('Remove this photo from the app?')){delKey(V.keys[V.i]);V.keys.splice(V.i,1);V.removed();render();V.keys.length?zoom(Math.min(V.i,V.keys.length-1)):V.back();}}
+ else if(a==='rcam'||a==='rgal'){pend={id:id,k:'r'};var inp=a==='rcam'?fic:fi;inp.value='';inp.click();}
+ else if(a==='rdel'){if(confirm('Remove this photo from the app?')){delKey(b.dataset.key);render();showF(id);}}
+ else if(a==='fdel'){if(confirm('Delete this folder and its photos from the app?')){delP(id,'r');S.fd=S.fd.filter(function(x){return x.id!==id;});save();closeM();render();}}
  else if(a==='pick'){saveNote();pick(id,k);}
- else if(a==='del'){var j=find(id);if(j){setFlag(j,k,false);delP(id,k);save();}closeM();render();}};
-function updPrev(){$('bprev').innerHTML=newB?'<img class="th" style="width:44px;height:44px" src="'+newB.t+'" alt="Before"><button class="x" id="bx" aria-label="Remove before photo">×</button>':'';}
+ else if(a==='del'){var j=find(id);if(j&&confirm('Remove this photo from the app?')){delKey(b.dataset.key);setFlag(j,k,lst(j,k).length>0);save();render();showPhoto(id,k);}}};
+function updPrev(){$('bprev').innerHTML=newB.length?'<img class="th" style="width:44px;height:44px" src="'+newB[0].t+'" alt="Before"><small> × '+newB.length+'</small><button class="x" id="bx" aria-label="Remove before photos">×</button>':'';}
 function visible(d){var t=today();return S.jobs.filter(function(j){return j.created<=d&&(!j.doneDate||j.doneDate>=d)&&(d<=t||j.created===d);});}
 function doneOn(d){return S.jobs.filter(function(j){return j.doneDate===d;}).sort(function(a,b){return (a.doneTime||'')<(b.doneTime||'')?-1:1;});}
 function pendingAsOf(d){return S.jobs.filter(function(j){return j.created<=d&&!j.doneDate;});}
@@ -262,8 +355,8 @@ function build(mode,pw){
  function head(c,tx){b.push({k:'head',c:c,tx:tx});t+='\n'+tx+'\n';h+='<div class="'+c+'">'+esc(tx)+'</div>';}
  function nrow(n){b.push({k:'note',n:n});t+='  '+(n.done?'✓ (done) ':'📝 ')+n.text.replace(/\n/g,'\n     ')+'\n';h+='<div class="ri w nr'+(n.done?' nd':'')+'"><div class="rt">'+(n.done?'✓ ':'📝 ')+esc(n.text)+(n.time?' <span class="tm">'+n.time+'</span>':'')+'</div></div>';}
  function none(){b.push({k:'none'});t+='  – none\n';h+='<div class="ri"><div class="rt">– none</div></div>';}
- function ph(j){return ['b','a'].filter(function(k){return has(j,k);}).map(function(k){
-  return inl?'<span class="fg"><img class="th" src="'+getP(j.id,k,'t')+'" alt=""><span>'+nm(k)+'</span></span>':'<button class="pic" data-p="'+j.id+'" data-k="'+k+'" aria-label="'+nm(k)+' photo">🖼<small>'+(k==='b'?'B':'A')+'</small></button>';}).join('');}
+ function ph(j){if(pw)return '';return ['b','a'].filter(function(k){return has(j,k);}).map(function(k){
+  return inl?lst(j,k).map(function(x){return '<span class="fg"><img class="th" src="'+PC[x].t+'" alt=""><span>'+nm(k)+'</span></span>';}).join(''):'<button class="pic" data-p="'+j.id+'" data-k="'+k+'" aria-label="'+nm(k)+' photo">🖼<small>'+(k==='b'?'B':'A')+'</small></button>';}).join('');}
  function row(j,txt,tm,nt){b.push({k:'job',j:j,pre:txt.charAt(0),tm:tm,nt:nt});var p=ph(j),pp=p?'<div class="pp">'+p+'</div>':'';
   h+='<div class="ri'+(inl?' w':'')+'"><div class="rt">'+txt+(tm?' <span class="tm">'+tm+'</span>':'')+(nt?'<div class="nt">'+esc(nt)+'</div>':'')+'</div>'+pp+'</div>';}
  function ptxt(j){return (j.before?' [before photo]':'')+(j.photo?' [after photo]':'');}
@@ -284,7 +377,7 @@ function build(mode,pw){
  return [t,h,b];
 }
 function txt(){return build(tab===3?'w':'d')[0];}
-function chip(j,k){return '<button class="ph '+k+'" data-p="'+j.id+'" data-k="'+k+'" aria-label="'+nm(k)+' photo"><img src="'+getP(j.id,k,'t')+'" alt=""><span>'+nm(k)+'</span></button>';}
+function chip(j,k){var l=lst(j,k);if(!l.length)return '';return '<button class="ph '+k+'" data-p="'+j.id+'" data-k="'+k+'" aria-label="'+nm(k)+' photos"><img src="'+PC[l[0]].t+'" alt=""><span>'+nm(k)+' ('+l.length+')</span></button>';}
 function render(){
  var w=weekDays();$('dl').textContent=tab===3?'Week: '+fmt(w[0])+' – '+fmt(w[6]):label();
  var js=visible(cur),dn=js.filter(function(j){return j.doneDate===cur;}),pe=js.filter(function(j){return !j.doneDate;}),lt=js.filter(function(j){return j.doneDate&&j.doneDate>cur;}),tot=dn.length+pe.length;
@@ -293,29 +386,34 @@ function render(){
  if(!js.length)L.innerHTML='<div class="card empty">No jobs for this day.<br>Add one above ☝️</div>';
  else L.innerHTML=pe.concat(dn,lt).map(function(j){var dd=j.doneDate===cur,lat=!!j.doneDate&&j.doneDate>cur,cf=!dd&&!lat&&j.created<cur,ps='';
   if(j.before)ps+=chip(j,'b');if(j.photo&&(dd||lat))ps+=chip(j,'a');
-  if(!j.before&&!dd&&!lat)ps+='<button class="ph add" data-c="'+j.id+'" data-k="b">＋ 📷 Before</button>';
-  if(dd&&!j.photo)ps+='<button class="ph add" data-c="'+j.id+'" data-k="a">＋ 📷 After</button>';
+  if(!dd&&!lat)ps+='<button class="ph add" data-c="'+j.id+'" data-k="b">＋ 📷 Before</button>';
+  if(dd)ps+='<button class="ph add" data-c="'+j.id+'" data-k="a">＋ 📷 After</button>';
   if(dd&&!j.note)ps+='<button class="ph add" data-n="'+j.id+'">＋ 📝 Comment</button>';
   return '<div class="job '+(dd||lat?'done':cf?'cf':'p')+'"><button class="chk" '+(lat?'disabled':'data-d="'+j.id+'"')+' aria-label="Toggle done">'+(dd||lat?'✓':'')+'</button>'+
   '<div class="t"><div class="tt">'+esc(j.title)+'</div><div class="tag">'+(dd?'Done'+(j.doneTime?' '+j.doneTime:''):lat?'Completed on '+fmt(j.doneDate):cf?'Carried forward from '+fmt(j.created):'Pending')+'</div>'+((dd||lat)&&j.note?'<div class="jn" data-n="'+j.id+'">'+esc(j.note)+'</div>':'')+'<div class="pr">'+ps+'</div></div>'+
   '<button class="x" data-x="'+j.id+'" aria-label="Delete job">×</button></div>';}).join('');
  $('rep').innerHTML=(tab===2||tab===3)?build(tab===3?'w':'d')[1]:'';
- $('v1').hidden=tab!==1;$('v2').hidden=tab===1||tab===4;$('v3').hidden=tab!==4;renderNotes();
+ $('v1').hidden=tab!==1;$('v2').hidden=tab===1||tab===4;$('v3').hidden=tab!==4;renderNotes();renderF();
  [].forEach.call(document.querySelectorAll('.wo'),function(b){b.hidden=tab!==3;});
  [1,2,3,4].forEach(function(n){$('t'+n).className='c'+n+(tab===n?' on':'');});
 }
 function shift(n){var d=pd(cur);cur=iso(new Date(d.getFullYear(),d.getMonth(),d.getDate()+n));render();}
 function add(){var i=$('ni'),v=i.value.trim();if(!v)return;
  var j={id:uid(),title:v,created:cur,doneDate:null,doneTime:''};
- if(newB&&setP(j.id,'b',newB.f,newB.t))j.before=true;
- S.jobs.push(j);newB=null;updPrev();i.value='';save();render();}
+ S.jobs.push(j);
+ newB.forEach(function(ph){addPhoto(j,'b',ph).then(render,function(){alert('Could not save a photo.');});});newB=[];updPrev();i.value='';save();render();}
 $('addb').onclick=add;
 $('nadd').onclick=addNote;
+$('fdadd').onclick=addFolder;
+$('fds').oninput=renderF;
+md.oninput=function(e){var k=e.target.dataset.nm;if(k&&PC[k]){PC[k].n=e.target.value.trim();putP(k,PC[k]).catch(function(){alert('Could not save the name.');});}};
+$('fdn').onkeydown=function(e){if(e.key==='Enter')addFolder();};
+$('fdl').onclick=function(e){var b=e.target.closest('[data-f]');if(!b)return;if(b.dataset.ph)showOne(b.dataset.f,b.dataset.ph);else showF(b.dataset.f);};
 $('nd').onchange=function(){if(this.value){cur=this.value;render();}};
 $('nlist').onclick=function(e){var c=e.target.closest('[data-nt]');if(c){var n=S.notes.filter(function(x){return x.id===c.dataset.nt;})[0];if(n){n.done=!n.done;save();render();}return;}var b=e.target.closest('.nb');if(b)openNote(b.dataset.e);};
 $('ni').onkeydown=function(e){if(e.key==='Enter')add();};
 $('bp').onclick=function(){pick('new','b');};
-$('bprev').onclick=function(e){if(e.target.id==='bx'){newB=null;updPrev();}};
+$('bprev').onclick=function(e){if(e.target.id==='bx'){newB=[];updPrev();}};
 $('prev').onclick=function(){shift(tab===3?-7:-1);};
 $('next').onclick=function(){shift(tab===3?7:1);};
 [1,2,3,4].forEach(function(n){$('t'+n).onclick=function(){tab=n;render();window.scrollTo(0,0);};});
@@ -367,8 +465,8 @@ function makeDocx(b){
   else if(x.k==='job'){var j=x.j,pr='';
    body+=para(run(x.pre+' '+j.title,{b:1})+(x.tm?run('   '+x.tm,{c:'64748B',z:18}):''),{ind:200});
    if(x.nt)body+=para(run(x.nt,{i:1,c:'64748B',z:20}),{ind:500});
-   ['b','a'].forEach(function(k){if(has(j,k)){var u=getP(j.id,k,'t');if(u)pr+=run(nm(k)+': ',{c:'64748B',z:18})+pic(u)+run('    ');}});
-   if(pr)body+=para(pr,{ind:500});}
+   }
+
  });
  var H='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',R='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
  var files=[
@@ -396,7 +494,7 @@ function doShare(){if(!pf)return;
 function doDl(){if(!pf)return;var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([pf.s],{type:pf.mime}));a.download=pf.name;document.body.appendChild(a);a.click();document.body.removeChild(a);
  msg('Downloaded ✓ Look in your Downloads folder for '+pf.name);}
 $('exp').onclick=function(){var wk=tab===3,r=build(wk?'w':'d');
- offerFile(makeDocx(r[2]),(wk?'Weekly':'Daily')+'_Work_Report_'+(wk?weekDays()[0]:cur)+'.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document','Word report','Includes photos and notes. Choose how to save it.');};
+ offerFile(makeDocx(r[2]),(wk?'Weekly':'Daily')+'_Work_Report_'+(wk?weekDays()[0]:cur)+'.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document','Word report','Includes notes, without photos. Choose how to save it.');};
 $('prn').onclick=function(){$('rep').innerHTML=build(tab===3?'w':'d',true)[1];(window.AndroidPrint?window.AndroidPrint.print():window.print());};
 window.onafterprint=function(){render();};
 /* ---- calendar sidebar ---- */
@@ -432,18 +530,24 @@ $('dp').onchange=function(){if(this.value){cur=this.value;render();}};
   if(Math.abs(dx)>45&&Math.abs(dx)>1.5*Math.abs(dy))shift((dx<0?1:-1)*(tab===3?7:1));},{passive:true});})();
 $('bk').onclick=function(){
  var o={v:1,k:{}};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k===K||k.indexOf('djdPhoto.')===0)o.k[k]=localStorage.getItem(k);}}catch(e){}
- var nj=0,np=0,str=JSON.stringify(o);try{var q2=JSON.parse(o.k[K]||'{}');nj=(q2.jobs||[]).length+(q2.notes||[]).length;}catch(e){}
- Object.keys(o.k).forEach(function(k){if(/\.(b)?f$/.test(k))np++;});
- if(!nj){openM('<h3>Nothing to back up</h3><p>This app has no jobs yet.</p><div class="mbt"><button class="pri" data-a="close">OK</button></div>');return;}
+ Object.keys(PC).forEach(function(k){o.k['djdP2.'+k]=JSON.stringify(PC[k]);});
+ var nj=0,np=Object.keys(PC).length,str=JSON.stringify(o);try{var q2=JSON.parse(o.k[K]||'{}');nj=(q2.jobs||[]).length+(q2.notes||[]).length;}catch(e){}
+ 
+ if(!nj&&!S.fd.length&&!np){openM('<h3>Nothing to back up</h3><p>This app has no jobs yet.</p><div class="mbt"><button class="pri" data-a="close">OK</button></div>');return;}
  offerFile(str,'Daily_Jobs_Backup_'+today()+'.json','application/json','Backup',nj+' jobs and notes, '+np+' photos ('+Math.round(str.length/1024)+' KB). Choose how to save it.');};
 $('rst').onclick=function(){var rf=$('rf');rf.value='';rf.click();};
 $('rf').onchange=function(){var rf=this,f=rf.files[0];if(!f)return;var fr=new FileReader();
  fr.onload=function(){try{var o=JSON.parse(fr.result),inc=JSON.parse(o.k[K]||'{"jobs":[]}'),have={};
   S.jobs.forEach(function(j){have[j.id]=1;});inc.jobs.forEach(function(j){if(!have[j.id])S.jobs.push(j);});
   S.notes.forEach(function(n){have[n.id]=1;});(inc.notes||[]).forEach(function(n){if(!have[n.id])S.notes.push(n);});
+  (inc.fd||[]).forEach(function(f){if(!findF(f.id))S.fd.push(f);});
   if(inc.pl&&inc.pl.length&&!S.pl.length)S.pl=inc.pl;
-  Object.keys(o.k).forEach(function(k){if(k.indexOf('djdPhoto.')===0){try{localStorage.setItem(k,o.k[k]);}catch(e){}}});
-  save();render();alert('Backup restored.');}catch(e){alert('That is not a valid backup file.');}};
+  var w=[];Object.keys(o.k).forEach(function(k){
+   if(k.indexOf('djdPhoto.')===0){try{localStorage.setItem(k,o.k[k]);}catch(e){}}
+   if(k.indexOf('djdP2.')===0){var key=k.slice(6),v=JSON.parse(o.k[k]),p=key.split('.'),j=find(p[0]);
+    var fo=findF(p[0]);if(!PC[key]&&p[1]==='r'&&fo)w.push(putP(key,v).then(function(){refFolder(fo,{d:v.d,n:p[2],x:v.f});}));
+    if(!PC[key]&&j){setFlag(j,p[1],true);w.push(putP(key,v).then(function(){toFolder(j,p[1],p[2],v.f);}));}}});
+  save();Promise.all(w).then(migrate).then(function(){render();alert('Backup restored.');},function(){render();alert('Some photos could not be restored.');});}catch(e){alert('That is not a valid backup file.');}};
  fr.readAsText(f);};
 $('ipl').onclick=function(){var f=$('pf');f.value='';f.click();};
 $('pf').onchange=function(){var f=this.files[0];if(!f)return;var fr=new FileReader(),rx=/^\d{4}-\d{2}-\d{2}$/;
@@ -485,7 +589,7 @@ $('sres').onclick=function(e){var b=e.target.closest('.sri');if(!b)return;var id
  var el=document.querySelector('[data-x="'+id+'"]');el=el&&el.closest('.job');
  if(el){el.scrollIntoView({block:'center'});el.classList.add('flash');setTimeout(function(){el.classList.remove('flash');},2100);}};
 
-render();
+initPhotos().then(render);
 })();
 if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){});});}
 </script>
