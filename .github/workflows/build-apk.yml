@@ -90,6 +90,65 @@ jobs:
               }
 
               private class FileBridge {
+                  private android.net.Uri findPhoto(String folder, String name) {
+                      android.net.Uri base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                      android.database.Cursor c = getContentResolver().query(base,
+                          new String[] { android.provider.MediaStore.MediaColumns._ID },
+                          android.provider.MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                          new String[] { "Pictures/DailyJobs/" + folder + "/", name }, null);
+                      if (c == null) return null;
+                      try {
+                          return c.moveToFirst() ? android.content.ContentUris.withAppendedId(base, c.getLong(0)) : null;
+                      } finally {
+                          c.close();
+                      }
+                  }
+                  @JavascriptInterface
+                  public boolean photo(String action, String folder, String name, String b64) {
+                      if (android.os.Build.VERSION.SDK_INT < 29) return false;
+                      try {
+                          android.net.Uri uri = findPhoto(folder, name);
+                          if (uri == null && savePhoto(folder, name, b64)) uri = findPhoto(folder, name);
+                          if (uri == null) return false;
+                          android.content.ClipData clip = android.content.ClipData.newUri(getContentResolver(), name, uri);
+                          int read = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION;
+                          if (action.equals("copy")) {
+                              ((android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(clip);
+                              return true;
+                          }
+                          android.content.Intent i = new android.content.Intent();
+                          if (action.equals("share")) {
+                              i.setAction(android.content.Intent.ACTION_SEND);
+                              i.setType("image/jpeg");
+                              i.putExtra(android.content.Intent.EXTRA_STREAM, uri);
+                              i.setClipData(clip);
+                              i.addFlags(read);
+                              startActivity(android.content.Intent.createChooser(i, "Share photo"));
+                              return true;
+                          }
+                          if (action.equals("edit")) {
+                              i.setAction(android.content.Intent.ACTION_EDIT);
+                              i.setDataAndType(uri, "image/jpeg");
+                              i.setClipData(clip);
+                              i.addFlags(read | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                              startActivity(android.content.Intent.createChooser(i, "Edit photo"));
+                              return true;
+                          }
+                          try {
+                              i.setAction(android.content.Intent.ACTION_VIEW);
+                              i.setDataAndType(android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Pictures/DailyJobs/" + folder), "vnd.android.document/directory");
+                              startActivity(i);
+                          } catch (Exception noFileApp) {
+                              android.content.Intent v = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                              v.setDataAndType(uri, "image/jpeg");
+                              v.addFlags(read);
+                              startActivity(v);
+                          }
+                          return true;
+                      } catch (Exception e) {
+                          return false;
+                      }
+                  }
                   @JavascriptInterface
                   public boolean savePhoto(String folder, String name, String b64) {
                       if (android.os.Build.VERSION.SDK_INT < 29) return false;
